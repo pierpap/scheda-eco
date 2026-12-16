@@ -290,7 +290,7 @@ if(!Array.prototype.flat){Array.prototype.flat=function(){return [].concat.apply
 if(window.Element&&!Element.prototype.append){Element.prototype.append=function(){for(var i=0;i<arguments.length;i++){var a=arguments[i];this.appendChild(a&&a.nodeType?a:document.createTextNode(String(a)));}};}
 
 "use strict";
-const VERSIONE_PAGINA = "0.18 (16/12/2026)";
+const VERSIONE_PAGINA = "0.19 (16/12/2026)";
 const VERSIONE_SCHEDA = "scheda rev 13 del 13/12/2026";
 const LS_BOZZA = "studioTirads_bozza";
 const LS_CODICI = "studioTirads_codiciUsati";
@@ -352,7 +352,7 @@ const F_PAZ_ID = [
   { k: "nome", l: "Nome", t: "text", req: true, id: true }
 ];
 const F_PAZ = [
-  { k: "codice", l: "Codice paziente (pseudonimo, automatico)", t: "ro", req: true, help: "Assegnato in ordine progressivo da questo dispositivo. Annotalo sul registro di collegamento in ospedale." },
+  { k: "codice", l: "Codice paziente (pseudonimo)", t: "text", req: true, help: "Proposto in automatico in ordine progressivo; puoi modificarlo (formato NT-0001). Annotalo sul registro di collegamento in ospedale." },
   { k: "data_eco", l: "Data eco preoperatoria", t: "date", req: true },
   { k: "operatore", l: "Operatore (facoltativo, il tablet ricorda l'ultimo)", t: "select", o: "operatore" },
   { k: "eta", l: "Et\xE0", t: "number", unit: "anni", req: true, min: 0, max: 120 },
