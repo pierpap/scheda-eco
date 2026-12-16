@@ -290,7 +290,7 @@ if(!Array.prototype.flat){Array.prototype.flat=function(){return [].concat.apply
 if(window.Element&&!Element.prototype.append){Element.prototype.append=function(){for(var i=0;i<arguments.length;i++){var a=arguments[i];this.appendChild(a&&a.nodeType?a:document.createTextNode(String(a)));}};}
 
 "use strict";
-const VERSIONE_PAGINA = "0.17 (16/12/2026)";
+const VERSIONE_PAGINA = "0.18 (16/12/2026)";
 const VERSIONE_SCHEDA = "scheda rev 13 del 13/12/2026";
 const LS_BOZZA = "studioTirads_bozza";
 const LS_CODICI = "studioTirads_codiciUsati";
@@ -352,7 +352,7 @@ const F_PAZ_ID = [
   { k: "nome", l: "Nome", t: "text", req: true, id: true }
 ];
 const F_PAZ = [
-  { k: "codice", l: "Codice paziente (pseudonimo)", t: "text", req: true, help: "Formato NT-0001. Lo stesso codice va sul registro di collegamento in ospedale." },
+  { k: "codice", l: "Codice paziente (pseudonimo, automatico)", t: "ro", req: true, help: "Assegnato in ordine progressivo da questo dispositivo. Annotalo sul registro di collegamento in ospedale." },
   { k: "data_eco", l: "Data eco preoperatoria", t: "date", req: true },
   { k: "operatore", l: "Operatore (facoltativo, il tablet ricorda l'ultimo)", t: "select", o: "operatore" },
   { k: "eta", l: "Et\xE0", t: "number", unit: "anni", req: true, min: 0, max: 120 },
@@ -367,7 +367,7 @@ const F_PAZ = [
   { k: "funzione", l: "Funzione tiroidea", t: "select", o: "funzione", req: true },
   { k: "par_struttura", l: "Parenchima: ecostruttura", t: "select", o: "par_struttura", req: true },
   { k: "par_ecogenicita", l: "Parenchima: ecogenicit\xE0", t: "select", o: "par_ecogenicita", req: true },
-  { k: "n_noduli", l: "Numero totale di noduli \u2265 5 mm nella tiroide", t: "number", req: true, min: 1, max: 30, help: "Solo come dato descrittivo: si scheda unicamente il nodulo agoaspirato." },
+  { k: "gozzo_mn", l: "Gozzo multinodulare", t: "select", o: "sino", req: true },
   { k: "linfonodi", l: "Linfonodi cervicali sospetti all'eco", t: "select", o: "linfonodi", req: true }
 ];
 const F_NOD = [
@@ -380,10 +380,7 @@ const F_NOD = [
   { k: "comp", l: "Composizione", t: "select", o: "comp", req: true, wide: true },
   { k: "spong_tessuto", l: "Tessuto tra le microcisti", t: "select", o: "spong_tessuto", req: true, show: isSpong },
   { k: "eco", l: "Ecogenicit\xE0 predominante della parte solida non calcifica", t: "select", o: "eco", req: true, wide: true },
-  { k: "area_ipo", l: "Presenza di qualsiasi area ipoecogena", t: "select", o: "sino", req: true },
-  { k: "riferimento", l: "Riferimento usato per l'ecogenicit\xE0", t: "select", o: "riferimento", req: true },
-  { k: "apt", l: "Pi\xF9 alto che largo in trasversale (AP > T)", t: "select", o: "sino", req: true },
-  { k: "apl", l: "Pi\xF9 alto che lungo in longitudinale (AP > L)", t: "select", o: "sino", req: true },
+  { k: "area_ipo", l: "Il nodulo iso/iperecogeno ha anche una parte ipoecogena? (serve per EU-TIRADS)", t: "select", o: "sino", req: true, show: (n) => n.eco === "iso" || n.eco === "iper", keep: true },
   { k: "forma", l: "Forma", t: "select", o: "forma", req: true },
   { k: "margini", l: "Margini", t: "select", o: "margini", req: true },
   { k: "ete", l: "Estensione extratiroidea", t: "select", o: "ete", req: true, wide: true },
@@ -424,7 +421,15 @@ function maxDiam(n) {
   const v = [d.T, d.AP, d.L].map(Number).filter((x) => x > 0);
   return v.length ? Math.max(...v) : null;
 }
+function deriva(n) {
+  const d = n.diam || {};
+  n.apt = d.T > 0 && d.AP > 0 ? d.AP > d.T ? "si" : "no" : void 0;
+  n.apl = d.L > 0 && d.AP > 0 ? d.AP > d.L ? "si" : "no" : void 0;
+  if (IPO.includes(n.eco)) n.area_ipo = "si";
+  else if (n.eco && n.eco !== "iso" && n.eco !== "iper") n.area_ipo = "no";
+}
 function featuresComplete(n) {
+  deriva(n);
   const need = ["comp", "eco", "area_ipo", "apt", "apl", "forma", "margini", "ete", "punct"];
   if (isSpong(n)) need.push("spong_tessuto");
   return need.every((k) => n[k]) && Array.isArray(n.foci) && n.foci.length > 0;
@@ -545,7 +550,7 @@ function nuovoStato() {
     versione_scheda: VERSIONE_SCHEDA,
     stato: "eco_in_corso",
     id: { cognome: "", nome: "" },
-    paziente: { data_eco: oggi(), operatore: (() => {
+    paziente: { codice: prossimoCodice(), data_eco: oggi(), operatore: (() => {
       try {
         return localStorage.getItem("studioTirads_operatore") || void 0;
       } catch (e) {
@@ -559,6 +564,19 @@ function nuovoStato() {
 }
 function nuovoNodulo(num) {
   return { numero: "N" + num, fna: "si", zone: [], piani: [], diam: {}, foci: [], esiti: {} };
+}
+function prossimoCodice() {
+  let n = 0;
+  try {
+    n = parseInt(localStorage.getItem("studioTirads_ultimoNumero") || "0", 10) || 0;
+    const u = JSON.parse(localStorage.getItem(LS_CODICI) || "[]");
+    u.forEach((c) => {
+      const x = parseInt(String(c).slice(3), 10);
+      if (x > n) n = x;
+    });
+  } catch (e) {
+  }
+  return "NT-" + String(n + 1).padStart(4, "0");
 }
 function oggi() {
   const d = /* @__PURE__ */ new Date();
@@ -966,17 +984,8 @@ function checkNod(n) {
   if (pp.includes("ant") && pp.includes("post") && !pp.includes("centr")) W.push("Piano anteriore e posteriore senza il centrale: verifica i piani.");
   if (md != null && md < 5) W.push("Diametro massimo < 5 mm: la scheda prevede noduli \u2265 5 mm.");
   if (md != null && md > 80) W.push("Diametro > 80 mm: controlla le unit\xE0 (mm).");
-  if (d.T > 0 && d.AP > 0 && n.apt) {
-    const r2 = d.AP > d.T;
-    if (n.apt === "si" !== r2) W.push("AP/T = ".concat((d.AP / d.T).toFixed(2), ': non coincide con "pi\xF9 alto che largo" = ').concat(lab("sino", n.apt), "."));
-  }
-  if (d.L > 0 && d.AP > 0 && n.apl) {
-    const r2 = d.AP > d.L;
-    if (n.apl === "si" !== r2) W.push("AP/L = ".concat((d.AP / d.L).toFixed(2), ': non coincide con "pi\xF9 alto che lungo" = ').concat(lab("sino", n.apl), "."));
-  }
   if (n.comp === "cistico_puro" && n.eco && n.eco !== "anecogeno") E.push('Cistico puro: l\'ecogenicit\xE0 deve essere "Anecogeno".');
   if (n.eco === "anecogeno" && n.comp && !["cistico_puro", "quasi_cistico"].includes(n.comp)) E.push('"Anecogeno" \xE8 ammesso solo per noduli cistici puri o quasi completamente cistici.');
-  if (IPO.includes(n.eco) && n.area_ipo === "no") E.push('Ecogenicit\xE0 ipoecogena ma "area ipoecogena" = No: incoerente.');
   if (n.comp === "cistico_puro" && ["presenti", "incerti"].includes(n.punct)) E.push("Cistico puro: non ci sono foci puntiformi in una parte solida.");
   if (n.comp === "cistico_puro" && has(n, "coda_solida")) E.push("Cistico puro: non c'\xE8 parte solida per la coda di cometa.");
   if (has(n, "coda_cisti") && ["solido", "calcifico"].includes(n.comp)) E.push('Coda di cometa "dentro la parte cistica" in un nodulo senza parte cistica.');
@@ -998,7 +1007,7 @@ function checkPaz() {
     } catch (e) {
     }
   }
-  if (p.par_ecogenicita && p.par_ecogenicita !== "normo" && S.noduli.some((n) => n.riferimento === "normale")) W.push('Parenchima ipoecogeno: per l\'ecogenicit\xE0 del nodulo il riferimento di solito sono muscoli e sottomandibolari ("parenchima alterato").');
+  if (p.gozzo_mn === "no" && S.noduli.some((n) => (n.altri_noduli || []).length)) W.push('Hai segnato altri noduli sulla mappa ma "gozzo multinodulare" = No: verifica.');
   if (p.data_eco && p.data_eco > oggi()) E.push("La data dell'eco \xE8 nel futuro.");
   if (p.eta != null && (p.eta < 18 || p.eta > 95)) W.push("Et\xE0 fuori dall'intervallo atteso (18-95): verifica.");
   if (p.tsh == null && !p.tsh_nd) W.push("TSH non inserito.");
@@ -1046,7 +1055,7 @@ function refresh() {
   for (const r of rows) {
     const vis = !r.def.show || r.def.show(r.obj, r.ctx.nod);
     r.row.classList.toggle("hidden", !vis);
-    if (!vis && r.def.k && r.obj[r.def.k] !== void 0 && r.def.t !== "auto") {
+    if (!vis && !r.def.keep && r.def.k && r.obj[r.def.k] !== void 0 && r.def.t !== "auto") {
       r.obj[r.def.k] = void 0;
     }
     r.row.classList.toggle("missing", showErr && vis && rowMissing(r));
@@ -1057,9 +1066,13 @@ function refresh() {
       if (d.L > 0 && d.AP > 0) t.push("AP/L = " + (d.AP / d.L).toFixed(2));
       const md = maxDiam(r.obj);
       if (md) t.push("diametro massimo " + md + " mm");
+      if (d.T > 0 && d.AP > 0) t.push("pi\xF9 alto che largo: " + (d.AP > d.T ? "S\xCC" : "no"));
+      if (d.L > 0 && d.AP > 0) t.push("pi\xF9 alto che lungo: " + (d.AP > d.L ? "S\xCC" : "no"));
       r.ctl.querySelector(".ratio").textContent = t.join(" \xB7 ");
     }
-    if (r.def.t === "ro") {
+    if (r.def.t === "ro" && r.def.k === "codice") {
+      r.ctl.textContent = r.obj.codice || "";
+    } else if (r.def.t === "ro") {
       r.ctl.textContent = r.def.k === "zone" ? zoneTxt(r.obj) || "nessuna zona selezionata" : pianiTxt(r.obj) || "nessun piano selezionato";
     }
     if (r.def.t === "auto") {
@@ -1121,7 +1134,7 @@ function resTable(r, n) {
 let bozzaTimer = null;
 function salvaBozza() {
   clearTimeout(bozzaTimer);
-  if (S.stato === "eco_in_corso" && !S.id.cognome && !S.paziente.codice && !S.paziente.eta) return;
+  if (S.stato === "eco_in_corso" && !S.id.cognome && !S.paziente.eta && !S.paziente.sesso) return;
   bozzaTimer = setTimeout(() => {
     try {
       localStorage.setItem(LS_BOZZA, JSON.stringify({ salvata_il: (/* @__PURE__ */ new Date()).toISOString(), S }));
@@ -1210,6 +1223,11 @@ function fine() {
   const json = JSON.stringify(datiPseudonimi(), null, 1);
   setTimeout(() => scarica(new Blob([json], { type: "application/json" }), base + "_dati_pseudonimo.json"), 600);
   try {
+    const num = parseInt(S.paziente.codice.slice(3), 10);
+    if (num > (parseInt(localStorage.getItem("studioTirads_ultimoNumero") || "0", 10) || 0)) localStorage.setItem("studioTirads_ultimoNumero", String(num));
+  } catch (e) {
+  }
+  try {
     const u = JSON.parse(localStorage.getItem(LS_CODICI) || "[]");
     if (!u.includes(S.paziente.codice)) {
       u.push(S.paziente.codice);
@@ -1257,10 +1275,10 @@ function valTxt(d, o) {
   if (d.t === "date") return v ? v.split("-").reverse().join("/") : "";
   if (d.t === "diam") {
     const x = o.diam || {};
-    return "T ".concat((_a = x.T) != null ? _a : "-", " x AP ").concat((_b = x.AP) != null ? _b : "-", " x L ").concat((_c = x.L) != null ? _c : "-", " mm (max ").concat((_d = maxDiam(o)) != null ? _d : "-", " mm)");
+    return "T ".concat((_a = x.T) != null ? _a : "-", " x AP ").concat((_b = x.AP) != null ? _b : "-", " x L ").concat((_c = x.L) != null ? _c : "-", " mm (max ").concat((_d = maxDiam(o)) != null ? _d : "-", " mm); piu alto che largo: ").concat(x.T > 0 && x.AP > 0 ? x.AP > x.T ? "si" : "no" : "-", "; piu alto che lungo: ").concat(x.L > 0 && x.AP > 0 ? x.AP > x.L ? "si" : "no" : "-");
   }
   if (d.t === "range") return v == null ? "" : v + "%";
-  if (d.t === "ro") return d.k === "zone" ? zoneTxt(o) : pianiTxt(o);
+  if (d.t === "ro") return d.k === "codice" ? o.codice || "" : d.k === "zone" ? zoneTxt(o) : pianiTxt(o);
   return v != null ? v : "";
 }
 function buildPDF() {
